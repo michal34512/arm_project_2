@@ -1,0 +1,105 @@
+Raport Laboratorium problemowe 2 (ARM)
+
+Autor: Michał Kaczmarek 155043
+Data: 12.12.2026 r.
+
+
+1. Cel i założenia
+
+Zaprojektowanie systemu umożliwiającego robotowi kurierskiemu samodzielny przejazd na drugą stronę ulicy po przejściu dla pieszych.
+
+Przyjęte założenia
+- znamy położenie przejścia dla pieszych i sygnalizatora
+- robot jest ustawiony przodem do punktu docelowego
+- znamy parametry kamery i czas trwania zielonego światła
+- samochody poruszają się po dwóch pasach ruchu i nie wyprzedzają się
+- może się zdarzyć, że samochód przejedzie na czerwonym świetle
+
+
+2. Strategia działania
+
+Ponieważ robot jest już ustawiony przodem do punktu docelowego, żeby do niego dojechać wystarczy w odpowiednim momencie ruszyć i jechać prosto. To, czy piesi mają zielone światło, możemy sprawdzić na podstawie obrazu z kamery. Pozostaje jeszcze sprawdzić, czy żaden samochód nie zamierza przejechać na czerwonym świetle.
+
+Na podglądzie chmury punktów z lidaru w RViz widać, że na każdym samochodzie zaznacza się dużo punktów, które poruszają się razem. Możemy więc pogrupować te punkty i na podstawie zmiany położenia poszczególnych grup określić, z jaką prędkością jadą samochody i czy zwalniają przed przejściem. Jeśli mamy zielone światło i możemy wjechać na pierwszy pas ruchu, ruszamy. Dojeżdżając do drugiego pasa, ponownie sprawdzamy, czy możemy na niego wjechać.
+
+Zauważyłem też, że piesi w symulacji sami omijają robota. Dlatego przyjąłem, że jeżeli któryś z nich znajdzie się bezpośrednio przed robotem, wystarczy się zatrzymać i poczekać, aż przejdzie.
+
+
+3. Schematy i diagramy
+
+Rys. 1. Przepływ danych między modułami węzła /przejscie a symulatorem.
+
+Rys. 2. Schemat blokowy podejmowania decyzji przez robota.
+
+
+4. Wykorzystane narzędzia
+
+- ROS 2 Jazzy i Gazebo – symulacja robota i ruchu ulicznego
+- RViz – podgląd obrazu z kamery i chmury punktów z lidaru
+- rclpy – napisanie węzła ROS 2 w Pythonie
+- sensor_msgs_py – odczyt współrzędnych punktów z lidaru
+- NumPy – operacje na obrazie z kamery i chmurze punktów
+- SciPy – wyszukiwanie sąsiadujących ze sobą punktów i łączenie ich w grupy
+
+
+5. Potencjalne ryzyka
+
+- pieszy lub samochód może zasłonić sygnalizator
+- kilku pieszych idących obok siebie może zostać wykrytych jako jeden samochód
+- jeżeli pieszy zasłoni przód stojącego samochodu, robot może uznać, że samochód się przesunął
+- samochód może zwolnić przed przejściem, a następnie ponownie przyspieszyć
+- pieszy, przed którym zatrzyma się robot, może również się zatrzymać
+
+
+6. Wnioski
+
+Największym uproszczeniem w tym zadaniu jest to, że robot od początku jest skierowany w stronę celu. Dzięki temu możemy osobno rozpatrywać sytuację na każdym pasie ruchu, a całe sterowanie robotem sprowadza się do zadawania mu prędkości liniowej. Ma to jednak tę wadę, że jeżeli ktoś stanie na drodze robota, to nawet gdy obok jest wystarczająco dużo miejsca, robot będzie czekał, aż ta osoba się przesunie.
+
+
+Implementacja
+
+1. Wyniki przejazdów
+
+W ostatniej serii testów wykonałem 10 przejazdów. Czas przejazdu podany w tabeli jest czasem od wjazdu na jezdnię do zjazdu na przeciwległy chodnik. Nie wlicza się do niego np. czasu oczekiwania na zielone światło.
+
+Przejazd	Czas na jezdni [s]	Liczba zderzeń	Wynik
+1	7,91	0	SUCCESS
+2	8,80	0	SUCCESS
+3	5,94	0	SUCCESS
+4	7,52	0	SUCCESS
+5	7,81	0	SUCCESS
+6	8,19	0	SUCCESS
+7	7,30	0	SUCCESS
+8	8,28	0	SUCCESS
+9	49,86	2	FAILED
+10	4,77	0	SUCCESS
+
+Robot za każdym razem wjechał na jezdnię na ciągłym zielonym świetle i dojechał do punktu docelowego. Sędzia zaliczył 9 z 10 przejazdów. Średni czas przebywania na jezdni dla udanych przejazdów wyniósł 7,39 s.
+
+W dziewiątym przejeździe robot zatrzymał się przed pieszym, który stał już na przeciwległym chodniku i czekał na zielone światło. W efekcie pieszy czekał na zmianę światła, a robot czekał na pieszego. Do zjazdu z jezdni brakowało robotowi ok. 27 cm. Większość samochodów mieściła się za robotem, ale dwa szersze samochody zahaczyły o jego tył.
+
+
+2. Opis działania
+
+Program składa się z jednego węzła /przejscie. Dla wygody podzieliłem kod na trzy pliki.
+- kamera.py – rozpoznawanie stanu sygnalizacji
+- lidar.py – wykrywanie samochodów i przeszkód przed robotem
+- robot.py – odczyt odometrii i sterowanie robotem
+
+Obraz z kamery odbierany jest z topica /camera/image_raw. Ponieważ znamy położenie sygnalizatora i parametry kamery, możemy obliczyć, w którym miejscu na obrazie powinny znajdować się obie lampy. W okolicy górnej lampy szukam jasnych czerwonych pikseli, a w okolicy dolnej zielonych. Położenie tych obszarów zmienia się w miarę zbliżania się robota do przejścia.
+
+Początkowo zdarzało się, że robot ruszał na zielonym świetle i po chwili się zatrzymywał, bo pieszy zasłonił mu sygnalizator. Ponieważ ciągłe zielone światło trwa w symulacji 12 s, możemy zapamiętać, kiedy się zapaliło. Za początek zielonego przyjmuję czas ostatniej klatki, na której było widać czerwone światło. Zielone potwierdzam przez 0,7 s, ponieważ pojedyncze mignięcie trwa ok. 0,5 s. Jeżeli uruchomię program w trakcie zielonego światła, robot poczeka do kolejnego cyklu.
+
+Chmura punktów z lidaru odbierana jest z topica /lidar/points. Na początku grupowałem punkty na każdym pasie tylko po współrzędnej x. Okazało się, że w ten sposób dwóch pieszych idących jeden za drugim mogło zostać wykrytych jako jeden samochód. Dlatego przy grupowaniu uwzględniłem również współrzędną y. Punkty oddalone od siebie o maksymalnie 32 cm łączę w grupy. Następnie na podstawie liczby punktów i wymiarów grupy określam, czy może to być samochód.
+
+Na pierwszym pasie samochody jadą w kierunku rosnących wartości x, więc za przód samochodu przyjmuję punkt o największej współrzędnej x. Na drugim pasie jest odwrotnie. Dla każdego samochodu szukam najbliższego mu samochodu z poprzedniego skanu na tym samym pasie. Różnicę położeń przodu samochodu dzielę przez czas pomiędzy skanami. Żeby ograniczyć wpływ pojedynczych błędnych pomiarów, liczę medianę z maksymalnie pięciu ostatnich prędkości.
+
+Żeby sprawdzić, czy samochód hamuje, porównuję mediany z dwóch kolejnych serii po trzy pomiary prędkości. Jeżeli samochód wyraźnie zwalnia i jest jeszcze co najmniej metr przed przejściem, zakładam, że się zatrzyma. Dzięki temu robot może ruszyć, zanim samochód całkowicie się zatrzyma. Dla jadącego samochodu możemy też podzielić jego odległość od przejścia przez prędkość i sprawdzić, czy zdążymy opuścić pas ruchu przynajmniej sekundę przed jego dojazdem.
+
+Podczas testów zdarzało się, że samochód zatrzymywał się częściowo na pasach. Przejście ma 4 m szerokości, a robot tylko 64 cm, więc często nadal można było przejechać przed samochodem. W takim przypadku sprawdzam, czy od przodu stojącego samochodu do osi jazdy robota jest więcej niż 82 cm (połowa szerokości robota i 50 cm zapasu) i czy wystarczy czasu na opuszczenie pasa przed końcem zielonego światła.
+
+Pieszych wykrywam jako przeszkody na drodze robota. W tym celu wystarczy sprawdzić, czy w chmurze punktów znajdują się punkty bezpośrednio przed robotem. Im szybciej jedzie robot, tym większą odległość przed nim sprawdzam, żeby zdążył wyhamować.
+
+Położenie robota odczytuję z topica /odom. Robot startuje w punkcie (0, −5,2) i jest obrócony o 90° względem układu świata. Dlatego żeby otrzymać współrzędną y robota w układzie świata, od współrzędnej x z odometrii odejmuję 5,2 m. Co 0,05 s program sprawdza, czy robot może jechać dalej, i wysyła na topic /cmd_vel wiadomość typu Twist. Maksymalna zadawana prędkość wynosi 1,6 m/s. W pobliżu punktu docelowego (0, 6) robot zwalnia i się zatrzymuje.
+
+Podczas testów zapisywałem jego decyzje i porównywałem je z położeniami samochodów i pieszych z topica /debug/crosswalk/ground_truth/state. Dzięki temu mogłem np. sprawdzić, czy w miejscu, w którym program wykrył samochód, rzeczywiście jakiś był. Dane z topiców /debug nie były wykorzystywane do sterowania robotem.
